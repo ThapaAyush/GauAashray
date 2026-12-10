@@ -38,12 +38,17 @@ const seedData = async () => {
     ]);
 
     console.log('Seeding Super Admin...');
+    const adminEmail = process.env.ADMIN_EMAIL || 'ayush108ayush108@gmail.com';
+    const adminPhone = process.env.ADMIN_PHONE || '8969682547';
+    const adminPassword = process.env.ADMIN_PASSWORD || '123456';
+
     const superAdmin = await User.create({
       name: process.env.ADMIN_NAME || 'Ayush Thapa',
-      phone: process.env.ADMIN_PHONE || '8969682547',
-      email: process.env.ADMIN_EMAIL || 'ayush108ayush108@gmail.com',
-      password: process.env.ADMIN_PASSWORD || '123456',
+      phone: adminPhone,
+      email: adminEmail,
+      password: adminPassword,
       role: 'SUPER_ADMIN',
+      activeRole: 'SUPER_ADMIN',
       status: 'ACTIVE'
     });
 
@@ -469,8 +474,8 @@ const seedData = async () => {
     console.log('  SEEDING COMPLETED SUCCESSFULLY!                       ');
     console.log('========================================================');
     console.log('Super Admin Login:');
-    console.log('  Phone/Email: admin@gauaashray.org or 9876543210');
-    console.log('  Password:    Admin@GauAashray2026');
+    console.log(`  Phone/Email: ${adminEmail} or ${adminPhone}`);
+    console.log(`  Password:    ${adminPassword}`);
     console.log('Approved Gaushala Owner Login:');
     console.log('  Phone/Email: 9811122233 or ramesh.sharma@gaushala.org');
     console.log('  Password:    Owner@GauAashray2026');

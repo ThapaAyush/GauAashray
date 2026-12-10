@@ -83,10 +83,12 @@ exports.getApplications = async (req, res) => {
       })
       .populate('owner', 'name phone email');
 
+    const validApplications = applications.filter((a) => a.gaushala && a.owner);
+
     res.status(200).json({
       success: true,
-      count: applications.length,
-      applications
+      count: validApplications.length,
+      applications: validApplications
     });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Error fetching applications' });
@@ -319,10 +321,32 @@ exports.updateUser = async (req, res) => {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-    if (name) user.name = name;
-    if (phone) user.phone = phone;
-    if (email !== undefined) user.email = email || null;
-    if (role) user.role = role;
+    if (phone && phone.trim() !== user.phone) {
+      const existingPhone = await User.findOne({ phone: phone.trim(), _id: { $ne: user._id } });
+      if (existingPhone) {
+        return res.status(400).json({ success: false, message: 'This phone number is already registered to another user.' });
+      }
+      user.phone = phone.trim();
+    }
+
+    if (email !== undefined) {
+      const cleanEmail = email ? email.trim().toLowerCase() : null;
+      if (cleanEmail && cleanEmail !== user.email) {
+        const existingEmail = await User.findOne({ email: cleanEmail, _id: { $ne: user._id } });
+        if (existingEmail) {
+          return res.status(400).json({ success: false, message: 'This email address is already registered to another user.' });
+        }
+      }
+      user.email = cleanEmail;
+    }
+
+    if (name) user.name = name.trim();
+    if (role) {
+      user.role = role;
+      if (role !== 'PUBLIC_USER' && !user.activeRole) {
+        user.activeRole = role;
+      }
+    }
     if (status) user.status = status;
     if (newPassword && newPassword.length >= 6) {
       user.password = newPassword;

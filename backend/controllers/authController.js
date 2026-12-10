@@ -46,6 +46,29 @@ const sendTokenResponse = (user, statusCode, res, extraData = {}) => {
   });
 };
 
+// Helper to prevent duplicate phone or email accounts
+const findExistingAccountMessage = async ({ phone, email, excludeUserId = null }) => {
+  const cleanPhone = phone ? phone.trim() : null;
+  const cleanEmail = email ? email.trim().toLowerCase() : null;
+  const baseExclude = excludeUserId ? { _id: { $ne: excludeUserId } } : {};
+
+  if (cleanPhone) {
+    const phoneExists = await User.exists({ phone: cleanPhone, ...baseExclude });
+    if (phoneExists) {
+      return 'An account with this mobile number already exists.';
+    }
+  }
+
+  if (cleanEmail) {
+    const emailExists = await User.exists({ email: cleanEmail, ...baseExclude });
+    if (emailExists) {
+      return 'An account with this email address already exists.';
+    }
+  }
+
+  return null;
+};
+
 // @desc Register Public User
 // @route POST /api/auth/register/public
 exports.registerPublicUser = async (req, res) => {
@@ -59,20 +82,23 @@ exports.registerPublicUser = async (req, res) => {
       });
     }
 
-    const existingUser = await User.findOne({ phone });
-    if (existingUser) {
+    const cleanPhone = phone.trim();
+    const cleanEmail = email ? email.trim().toLowerCase() : null;
+    const duplicateMessage = await findExistingAccountMessage({ phone: cleanPhone, email: cleanEmail });
+    if (duplicateMessage) {
       return res.status(400).json({
         success: false,
-        message: 'An account with this mobile number already exists.'
+        message: duplicateMessage
       });
     }
 
     const user = await User.create({
-      name,
-      phone,
-      email: email || null,
+      name: name.trim(),
+      phone: cleanPhone,
+      email: cleanEmail,
       password,
       role: 'PUBLIC_USER',
+      activeRole: 'PUBLIC_USER',
       isPhoneVerified: true
     });
 
@@ -124,11 +150,13 @@ exports.registerGaushalaOwner = async (req, res) => {
       });
     }
 
-    const existingUser = await User.findOne({ phone });
-    if (existingUser) {
+    const cleanPhone = phone.trim();
+    const cleanEmail = email ? email.trim().toLowerCase() : null;
+    const duplicateMessage = await findExistingAccountMessage({ phone: cleanPhone, email: cleanEmail });
+    if (duplicateMessage) {
       return res.status(400).json({
         success: false,
-        message: 'An account with this mobile number already exists.'
+        message: duplicateMessage
       });
     }
 
@@ -138,11 +166,12 @@ exports.registerGaushalaOwner = async (req, res) => {
 
     // Create Owner User
     const user = await User.create({
-      name: ownerName,
-      phone,
-      email: email || null,
+      name: ownerName.trim(),
+      phone: cleanPhone,
+      email: cleanEmail,
       password,
-      role: 'GAUSHALA_OWNER'
+      role: 'GAUSHALA_OWNER',
+      activeRole: 'GAUSHALA_OWNER'
     });
 
     // Create Gaushala Organization with PENDING status
@@ -249,19 +278,23 @@ exports.login = async (req, res) => {
     }
 
     const cleanLoginId = rawLoginId.trim();
-    const user = await User.findOne({
+    const candidates = await User.find({
       $or: [{ phone: cleanLoginId }, { email: cleanLoginId.toLowerCase() }]
     }).select('+password').populate('gaushala');
 
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid credentials. Please check your phone/email and password.'
-      });
+    // Prefer exact phone match, otherwise prioritize highest privilege match with valid password
+    const rolePriority = { SUPER_ADMIN: 3, GAUSHALA_OWNER: 2, PUBLIC_USER: 1 };
+    candidates.sort((a, b) => (rolePriority[b.role] || 0) - (rolePriority[a.role] || 0));
+
+    let user = null;
+    for (const candidate of candidates) {
+      if (await candidate.comparePassword(password)) {
+        user = candidate;
+        break;
+      }
     }
 
-    const isMatch = await user.comparePassword(password);
-    if (!isMatch) {
+    if (!user) {
       return res.status(401).json({
         success: false,
         message: 'Invalid credentials. Please check your phone/email and password.'

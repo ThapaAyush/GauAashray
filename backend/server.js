@@ -6,6 +6,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+const mongoose = require('mongoose');
 
 const connectDB = require('./config/db');
 const { initSocket } = require('./config/socket');
@@ -14,8 +15,16 @@ const { initSocket } = require('./config/socket');
 const app = express();
 const server = http.createServer(app);
 
-// Connect to MongoDB
-connectDB();
+// Connect to MongoDB with non-crashing background retry on transient failures
+const initDatabaseConnection = async () => {
+  try {
+    await connectDB();
+  } catch (err) {
+    console.error('Initial MongoDB connection failed. Retrying in 10 seconds...');
+    setTimeout(initDatabaseConnection, 10000);
+  }
+};
+initDatabaseConnection();
 
 // Initialize Realtime Socket.IO
 initSocket(server);
@@ -60,6 +69,9 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // Root handler - backend service status
 app.get('/', (req, res) => {
+  const isDbConnected = mongoose.connection.readyState === 1;
+  const dbStatusText = isDbConnected ? 'Connected' : 'Connecting / Reconnecting';
+
   if (req.accepts('html')) {
     return res.send(`
       <!DOCTYPE html>
@@ -81,9 +93,9 @@ app.get('/', (req, res) => {
         <div class="card">
           <div class="logo">GauAashray गौआश्रय</div>
           <div class="tagline">Backend API & Platform Services</div>
-          <div class="badge">API Status: Running & Connected to MongoDB Atlas</div>
+          <div class="badge">API Status: Running &bull; MongoDB Atlas (${dbStatusText})</div>
           <div class="info">
-            Backend Port: 5000 &bull; Database: MongoDB Atlas (Connected)
+            Backend Port: 5000 &bull; Database: MongoDB Atlas (${dbStatusText})
           </div>
         </div>
       </body>
@@ -94,7 +106,7 @@ app.get('/', (req, res) => {
   res.status(200).json({
     status: 'ONLINE',
     service: 'GauAashray Backend API',
-    database: 'Connected',
+    database: dbStatusText,
     client: process.env.CLIENT_URL || 'https://gau-aashray-frontend.vercel.app',
     admin: process.env.ADMIN_URL || 'https://gau-aashray-admin.vercel.app',
     port: process.env.PORT || 5000,
@@ -104,9 +116,11 @@ app.get('/', (req, res) => {
 
 // Health check
 app.get('/api/health', (req, res) => {
+  const isDbConnected = mongoose.connection.readyState === 1;
   res.status(200).json({
     status: 'ONLINE',
     service: 'GauAashray Backend API',
+    database: isDbConnected ? 'Connected' : 'Disconnected',
     timestamp: new Date().toISOString()
   });
 });
@@ -136,10 +150,24 @@ app.use((req, res) => {
 // Central Error Handler
 app.use((err, req, res, next) => {
   console.error('Unhandled Server Error:', err);
-  const statusCode = err.statusCode || 500;
+  let statusCode = err.statusCode || 500;
+  let message = err.message || 'Internal Server Error';
+
+  if (err.name === 'CastError') {
+    statusCode = 400;
+    message = `Invalid identifier provided for ${err.path}.`;
+  } else if (err.code === 11000) {
+    statusCode = 400;
+    const field = Object.keys(err.keyPattern || {})[0] || 'field';
+    message = `A record with this ${field} already exists.`;
+  } else if (err.name === 'ValidationError') {
+    statusCode = 400;
+    message = Object.values(err.errors || {}).map((v) => v.message).join(', ') || message;
+  }
+
   res.status(statusCode).json({
     success: false,
-    message: err.message || 'Internal Server Error'
+    message
   });
 });
 

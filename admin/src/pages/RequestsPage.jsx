@@ -138,17 +138,28 @@ const RequestsPage = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFE8DD] text-sm">
-                {requests.map((r) => (
+                {requests.map((r) => {
+                  const displayId = r.trackingId || r.requestId || r._id.slice(-6).toUpperCase();
+                  const displayDetails =
+                    requestType === 'MEDICAL'
+                      ? `${r.cowName || 'Cow'}: ${r.symptoms || r.problemDescription || 'Veterinary Visit'}`
+                      : requestType === 'SURRENDER'
+                      ? `${r.cowName || 'Cow'} (${r.breed || 'Desi'}) • ${r.reason || 'Surrender'}`
+                      : r.cowCondition || 'Rescue Case';
+                  const contactName = r.reporterName || r.ownerName || 'Citizen';
+                  const contactPhone = r.reporterPhone || r.ownerPhone || '—';
+
+                  return (
                   <tr key={r._id} className="hover:bg-[#FAF6ED]/50 transition-colors">
                     {/* Tracking ID */}
                     <td className="py-3.5 px-5 font-mono text-xs font-bold text-[#80501D]">
-                      {r.trackingId || r._id.slice(-6).toUpperCase()}
+                      {displayId}
                     </td>
 
-                    {/* Condition */}
+                    {/* Condition / Details */}
                     <td className="py-3.5 px-4">
                       <div className="font-semibold text-[#372A1C] text-xs">
-                        {r.cowCondition || r.reason || r.healthIssue || 'General Care'}
+                        {displayDetails}
                       </div>
                       {r.urgency && (
                         <span className="text-[10px] font-bold text-red-600 uppercase">
@@ -157,10 +168,10 @@ const RequestsPage = () => {
                       )}
                     </td>
 
-                    {/* Reporter */}
+                    {/* Reporter / Owner */}
                     <td className="py-3.5 px-4 text-xs">
-                      <div className="font-bold text-[#372A1C]">{r.reporterName || 'Citizen'}</div>
-                      <div className="text-[#7D6B58] font-mono">{r.reporterPhone || '—'}</div>
+                      <div className="font-bold text-[#372A1C]">{contactName}</div>
+                      <div className="text-[#7D6B58] font-mono">{contactPhone}</div>
                     </td>
 
                     {/* Location */}
@@ -197,7 +208,8 @@ const RequestsPage = () => {
                       {new Date(r.createdAt).toLocaleDateString()}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
