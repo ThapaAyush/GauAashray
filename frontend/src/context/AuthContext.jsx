@@ -25,6 +25,25 @@ export const AuthProvider = ({ children }) => {
   const [activeBranch, setActiveBranch] = useState(null);
   const [branches, setBranches] = useState([]);
 
+  // Load Gaushala branches only when currently active on the Gaushala Owner side
+  const loadOwnerBranchesIfActive = async (userObj) => {
+    const effectiveRole = userObj?.activeRole || userObj?.role;
+    if (effectiveRole !== 'GAUSHALA_OWNER') return;
+    if (!userObj?.gaushala && userObj?.role !== 'GAUSHALA_OWNER') return;
+
+    try {
+      const bRes = await api.get('/gaushalas/my-branches');
+      if (bRes.data.success && bRes.data.branches) {
+        setBranches(bRes.data.branches);
+        if (bRes.data.branches.length > 0 && !activeBranch) {
+          setActiveBranch(bRes.data.branches[0]);
+        }
+      }
+    } catch (e) {
+      // Owner profile may be pending approval or have no branches yet
+    }
+  };
+
   // Check current auth on startup
   const checkAuth = async () => {
     const storedToken = localStorage.getItem('gauaashray_token');
@@ -38,21 +57,7 @@ export const AuthProvider = ({ children }) => {
       if (res.data.success && res.data.user) {
         setUser(res.data.user);
         localStorage.setItem('gauaashray_user', JSON.stringify(res.data.user));
-
-        // If Gaushala owner, load their branches
-        if (res.data.user.role === 'GAUSHALA_OWNER') {
-          try {
-            const bRes = await api.get('/gaushalas/my-branches');
-            if (bRes.data.success && bRes.data.branches) {
-              setBranches(bRes.data.branches);
-              if (bRes.data.branches.length > 0 && !activeBranch) {
-                setActiveBranch(bRes.data.branches[0]);
-              }
-            }
-          } catch (e) {
-            // Might be pending approval
-          }
-        }
+        await loadOwnerBranchesIfActive(res.data.user);
       }
     } catch (err) {
       console.error('Auth verification failed:', err);
@@ -77,16 +82,7 @@ export const AuthProvider = ({ children }) => {
       localStorage.setItem('gauaashray_active_role', initialActiveRole);
       setToken(newToken);
       setUser(newUser);
-
-      if (newUser.role === 'GAUSHALA_OWNER') {
-        try {
-          const bRes = await api.get('/gaushalas/my-branches');
-          if (bRes.data.branches && bRes.data.branches.length > 0) {
-            setBranches(bRes.data.branches);
-            setActiveBranch(bRes.data.branches[0]);
-          }
-        } catch (e) {}
-      }
+      await loadOwnerBranchesIfActive(newUser);
       return res.data;
     }
   };
@@ -161,13 +157,7 @@ export const AuthProvider = ({ children }) => {
 
         // If switching to GAUSHALA_OWNER, ensure branches are loaded
         if (targetRole === 'GAUSHALA_OWNER' && branches.length === 0) {
-          try {
-            const bRes = await api.get('/gaushalas/my-branches');
-            if (bRes.data.branches && bRes.data.branches.length > 0) {
-              setBranches(bRes.data.branches);
-              setActiveBranch(bRes.data.branches[0]);
-            }
-          } catch (e) {}
+          await loadOwnerBranchesIfActive(updatedUser);
         }
 
         return res.data;

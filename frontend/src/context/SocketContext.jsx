@@ -4,30 +4,38 @@ import { useAuth } from './AuthContext';
 
 const SocketContext = createContext();
 
+const DEFAULT_PROD_SOCKET_URL = 'https://gauaashray-backend.onrender.com';
+
 export const SocketProvider = ({ children }) => {
   const { user } = useAuth();
   const [socket, setSocket] = useState(null);
   const [latestAlert, setLatestAlert] = useState(null);
 
   useEffect(() => {
-    const socketUrl = import.meta.env.VITE_SOCKET_URL || window.location.origin;
+    if (!user) {
+      setSocket(null);
+      return;
+    }
+
+    const socketUrl =
+      import.meta.env.VITE_SOCKET_URL ||
+      (import.meta.env.DEV ? window.location.origin : DEFAULT_PROD_SOCKET_URL);
+
     const newSocket = io(socketUrl, {
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
       withCredentials: true
     });
 
     setSocket(newSocket);
 
     newSocket.on('connect', () => {
-      if (user) {
-        newSocket.emit('join_user', user._id || user.id);
-        if (user.role === 'GAUSHALA_OWNER' && user.gaushala) {
-          const gId = typeof user.gaushala === 'object' ? user.gaushala._id || user.gaushala.id : user.gaushala;
-          newSocket.emit('join_gaushala', gId);
-        }
-        if (user.role === 'SUPER_ADMIN') {
-          newSocket.emit('join_admin');
-        }
+      newSocket.emit('join_user', user._id || user.id);
+      if (user.role === 'GAUSHALA_OWNER' && user.gaushala) {
+        const gId = typeof user.gaushala === 'object' ? user.gaushala._id || user.gaushala.id : user.gaushala;
+        newSocket.emit('join_gaushala', gId);
+      }
+      if (user.role === 'SUPER_ADMIN') {
+        newSocket.emit('join_admin');
       }
     });
 

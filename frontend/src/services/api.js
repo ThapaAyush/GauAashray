@@ -1,7 +1,13 @@
 import axios from 'axios';
 
+const DEFAULT_PROD_API_URL = 'https://gauaashray-backend.onrender.com/api';
+
+const baseURL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? '/api' : DEFAULT_PROD_API_URL);
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || '/api',
+  baseURL,
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json'
@@ -36,4 +42,3 @@ api.interceptors.response.use(
 );
 
 export default api;
-
