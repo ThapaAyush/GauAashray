@@ -172,12 +172,13 @@ const claimBroadcastRequest = async ({
     null;
 
   // 3. Atomic update
+  const PRE_ACCEPTED_STATUSES = ['Reported', 'Under Verification', 'New', 'Contacted', 'Submitted', 'Under Review'];
   const updatedDoc = await Model.findOneAndUpdate(
     {
       _id: requestId,
       $or: [
         { assignedGaushala: null },
-        { assignedGaushala: gaushalaId }
+        { assignedGaushala: gaushalaId, status: { $in: PRE_ACCEPTED_STATUSES } }
       ]
     },
     {
@@ -276,10 +277,12 @@ const claimBroadcastRequest = async ({
  */
 const declineBroadcastRequest = async ({ Model, requestId, gaushala, reason = 'Declined by shelter' }) => {
   const gaushalaId = gaushala._id;
+  const normalizedReason = (typeof reason === 'string' && reason.trim()) ? reason.trim() : 'Declined by shelter';
 
   const doc = await Model.findOneAndUpdate(
     {
       _id: requestId,
+      assignedGaushala: null,
       'broadcastedGaushalas.gaushala': gaushalaId
     },
     {
@@ -289,7 +292,7 @@ const declineBroadcastRequest = async ({ Model, requestId, gaushala, reason = 'D
       $push: {
         rejectionLogs: {
           gaushala: gaushalaId,
-          reason,
+          reason: normalizedReason,
           rejectedAt: new Date()
         }
       }
@@ -298,6 +301,94 @@ const declineBroadcastRequest = async ({ Model, requestId, gaushala, reason = 'D
   );
 
   if (!doc) {
+    const existing = await Model.findById(requestId).populate('assignedGaushala', 'name');
+    if (!existing) {
+      return { success: false, statusCode: 404, message: 'Request not found or not broadcasted to your Gaushala' };
+    }
+
+    const assignedId = existing.assignedGaushala?._id || existing.assignedGaushala;
+    if (assignedId && assignedId.toString() !== gaushalaId.toString()) {
+      const claimedByName = existing.assignedGaushala?.name || 'another Gaushala';
+      return {
+        success: false,
+        statusCode: 409,
+        alreadyClaimed: true,
+        claimedBy: claimedByName,
+        message: `This request was already accepted by ${claimedByName}.`
+      };
+    }
+
+    // Fallback for legacy/directly-assigned requests (where broadcastedGaushalas is empty or lacks this shelter)
+    if (assignedId && assignedId.toString() === gaushalaId.toString()) {
+      const DECLINABLE_STATUSES = ['Reported', 'Under Verification', 'New', 'Contacted', 'Submitted', 'Under Review'];
+      if (!DECLINABLE_STATUSES.includes(existing.status)) {
+        return {
+          success: false,
+          statusCode: 400,
+          message: `Cannot decline this request because its current status is "${existing.status}".`
+        };
+      }
+
+      const INITIAL_STATUS_BY_MODEL = {
+        RescueRequest: 'Reported',
+        MedicalRequest: 'New',
+        SurrenderRequest: 'Submitted'
+      };
+      const resetStatus = INITIAL_STATUS_BY_MODEL[Model.modelName] || 'Reported';
+
+      const unassignedDoc = await Model.findOneAndUpdate(
+        {
+          _id: requestId,
+          assignedGaushala: gaushalaId,
+          status: { $in: DECLINABLE_STATUSES }
+        },
+        {
+          $set: {
+            assignedGaushala: null,
+            assignedBranch: null,
+            status: resetStatus
+          },
+          $push: {
+            rejectionLogs: {
+              gaushala: gaushalaId,
+              reason: normalizedReason,
+              rejectedAt: new Date()
+            },
+            statusHistory: {
+              status: resetStatus,
+              note: `Declined by ${gaushala.name}: ${normalizedReason}`,
+              updatedByName: gaushala.name,
+              timestamp: new Date()
+            }
+          }
+        },
+        { new: true }
+      );
+
+      if (!unassignedDoc) {
+        return { success: false, statusCode: 409, message: 'Request could not be declined as its state changed.' };
+      }
+
+      const { emitToGaushala, emitToAdmin } = require('../config/socket');
+      emitToGaushala(gaushalaId.toString(), 'broadcast_request_declined', {
+        id: requestId,
+        requestId: unassignedDoc.trackingId || unassignedDoc.requestId || requestId,
+        modelName: Model.modelName
+      });
+      emitToAdmin('request_declined', {
+        id: requestId,
+        trackingId: unassignedDoc.trackingId || unassignedDoc.requestId,
+        gaushalaName: gaushala.name,
+        reason: normalizedReason
+      });
+
+      return {
+        success: true,
+        message: 'Request declined and removed from your queue.',
+        request: unassignedDoc
+      };
+    }
+
     return { success: false, statusCode: 404, message: 'Request not found or not broadcasted to your Gaushala' };
   }
 

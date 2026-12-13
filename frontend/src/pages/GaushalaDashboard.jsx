@@ -25,12 +25,17 @@ export default function GaushalaDashboard() {
   const [upcomingAppointments, setUpcomingAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const [actionLoadingId, setActionLoadingId] = useState(null);
+  const [decliningId, setDecliningId] = useState(null);
+  const [declineReason, setDeclineReason] = useState('');
+  const [cardErrors, setCardErrors] = useState({});
+
   const fetchDashboardData = async () => {
     setLoading(true);
     try {
       const [sRes, rRes, aRes] = await Promise.all([
         api.get('/gaushalas/stats').catch(() => ({ data: { stats: {} } })),
-        api.get('/rescue/gaushala/requests?status=Under Verification').catch(() => ({ data: { requests: [] } })),
+        api.get('/rescue/gaushala/requests?status=INCOMING').catch(() => ({ data: { requests: [] } })),
         api.get('/doctors/appointments').catch(() => ({ data: { appointments: [] } }))
       ]);
 
@@ -48,23 +53,80 @@ export default function GaushalaDashboard() {
     fetchDashboardData();
   }, [activeBranch]);
 
+  const clearCardError = (id) => {
+    setCardErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
   const handleAcceptRescue = async (id) => {
+    if (actionLoadingId) return;
+    setActionLoadingId(id);
+    clearCardError(id);
     try {
-      await api.put(`/rescue/${id}/accept`);
+      await api.put(`/rescue/${id}/accept`, {});
+      setIncomingRescues((prev) => prev.filter((item) => item._id !== id));
+      if (decliningId === id) {
+        setDecliningId(null);
+        setDeclineReason('');
+      }
       fetchDashboardData();
     } catch (err) {
-      alert('Error accepting request.');
+      if (err.response?.status === 409 || err.response?.data?.alreadyClaimed) {
+        const claimedBy = err.response?.data?.claimedBy || 'another Gaushala';
+        setIncomingRescues((prev) =>
+          prev.map((item) =>
+            item._id === id ? { ...item, _claimedByOther: claimedBy } : item
+          )
+        );
+      } else {
+        setCardErrors((prev) => ({
+          ...prev,
+          [id]: err.response?.data?.message || 'Could not accept this rescue request. Please try again.'
+        }));
+      }
+    } finally {
+      setActionLoadingId(null);
     }
   };
 
-  const handleRejectRescue = async (id) => {
-    const reason = prompt('Please specify reason for declining:');
-    if (!reason) return;
+  const handleRejectRescue = (id) => {
+    clearCardError(id);
+    setDecliningId((prev) => (prev === id ? null : id));
+    setDeclineReason('');
+  };
+
+  const confirmRejectRescue = async (id, reasonOverride) => {
+    if (actionLoadingId) return;
+    const finalReason = (typeof reasonOverride === 'string' ? reasonOverride : declineReason).trim() || 'Declined by shelter';
+    setActionLoadingId(id);
+    clearCardError(id);
     try {
-      await api.put(`/rescue/${id}/reject`, { reason });
+      await api.put(`/rescue/${id}/reject`, { reason: finalReason });
+      setIncomingRescues((prev) => prev.filter((item) => item._id !== id));
+      setDecliningId(null);
+      setDeclineReason('');
       fetchDashboardData();
     } catch (err) {
-      alert('Error rejecting request.');
+      if (err.response?.status === 409 || err.response?.data?.alreadyClaimed) {
+        const claimedBy = err.response?.data?.claimedBy || 'another Gaushala';
+        setDecliningId(null);
+        setIncomingRescues((prev) =>
+          prev.map((item) =>
+            item._id === id ? { ...item, _claimedByOther: claimedBy } : item
+          )
+        );
+      } else {
+        setCardErrors((prev) => ({
+          ...prev,
+          [id]: err.response?.data?.message || 'Could not decline this rescue request. Please try again.'
+        }));
+      }
+    } finally {
+      setActionLoadingId(null);
     }
   };
 
@@ -221,19 +283,107 @@ export default function GaushalaDashboard() {
                       {r.reporterName} ({r.reporterPhone})
                     </span>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleRejectRescue(r._id)}
-                        className="px-3 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition"
-                      >
-                        Decline
-                      </button>
-                      <button
-                        onClick={() => handleAcceptRescue(r._id)}
-                        className="px-3 py-1 rounded-lg bg-[#80501D] hover:bg-[#593713] text-white text-xs font-semibold transition shadow-sm"
-                      >
-                        Accept & Dispatch
-                      </button>
+                    <div className="w-full space-y-2.5">
+                      {r._claimedByOther ? (
+                        <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex items-center justify-between gap-2">
+                          <p className="text-xs font-medium text-amber-900">
+                            Already accepted by <span className="font-bold">{r._claimedByOther}</span>.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIncomingRescues((prev) => prev.filter((item) => item._id !== r._id));
+                              fetchDashboardData();
+                            }}
+                            className="shrink-0 text-xs font-bold text-amber-800 hover:text-amber-950 px-2 py-1 rounded-lg hover:bg-amber-100 transition"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      ) : decliningId === r._id ? (
+                        <div className="rounded-xl bg-[#FAF6ED] border border-[#80501D]/20 p-3 space-y-2.5 animate-fadeIn">
+                          <p className="text-xs font-bold text-[#593713]">
+                            Select or enter a reason for declining:
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              'Ambulance unavailable',
+                              'Capacity full',
+                              'Outside service range',
+                              'Vet team busy'
+                            ].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                disabled={actionLoadingId === r._id}
+                                onClick={() => setDeclineReason(preset)}
+                                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                                  declineReason === preset
+                                    ? 'bg-[#80501D] text-white border-[#80501D]'
+                                    : 'bg-white text-[#593713] border-[#80501D]/20 hover:border-[#80501D]/45'
+                                }`}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="text"
+                            value={declineReason}
+                            disabled={actionLoadingId === r._id}
+                            onChange={(e) => setDeclineReason(e.target.value)}
+                            placeholder="Optional note (leave blank for default)"
+                            className="w-full min-h-[38px] rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-base sm:text-xs text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#80501D]/25 focus:border-[#80501D]"
+                          />
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={actionLoadingId === r._id}
+                              onClick={() => {
+                                setDecliningId(null);
+                                setDeclineReason('');
+                                clearCardError(r._id);
+                              }}
+                              className="min-h-[38px] px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionLoadingId === r._id}
+                              onClick={() => confirmRejectRescue(r._id)}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition shadow-sm cursor-pointer disabled:opacity-60"
+                            >
+                              {actionLoadingId === r._id ? 'Declining...' : 'Confirm Decline'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={actionLoadingId === r._id}
+                            onClick={() => handleRejectRescue(r._id)}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                          >
+                            Decline
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionLoadingId === r._id}
+                            onClick={() => handleAcceptRescue(r._id)}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#80501D] hover:bg-[#593713] text-white text-xs font-semibold transition shadow-sm cursor-pointer disabled:opacity-60"
+                          >
+                            {actionLoadingId === r._id ? 'Accepting...' : 'Accept & Dispatch'}
+                          </button>
+                        </div>
+                      )}
+
+                      {cardErrors[r._id] && (
+                        <p className="text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg px-2.5 py-1.5">
+                          {cardErrors[r._id]}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>

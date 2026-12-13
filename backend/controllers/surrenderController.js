@@ -164,6 +164,22 @@ exports.getSurrenderRequestsForGaushala = async (req, res) => {
           }
         }
       };
+    } else if (status === 'INCOMING') {
+      queryFilter = {
+        $or: [
+          { assignedGaushala: gaushala._id, status: { $in: ['Submitted', 'Under Review'] } },
+          {
+            assignedGaushala: null,
+            status: { $in: ['Submitted', 'Under Review'] },
+            broadcastedGaushalas: {
+              $elemMatch: {
+                gaushala: gaushala._id,
+                status: 'PENDING'
+              }
+            }
+          }
+        ]
+      };
     } else if (status && status !== 'ALL') {
       queryFilter = { assignedGaushala: gaushala._id, status };
     } else {

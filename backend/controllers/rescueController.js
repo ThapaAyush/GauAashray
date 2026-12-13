@@ -373,6 +373,22 @@ exports.getRescueRequestsForGaushala = async (req, res) => {
           }
         }
       };
+    } else if (status === 'INCOMING') {
+      queryFilter = {
+        $or: [
+          { assignedGaushala: gaushala._id, status: { $in: ['Reported', 'Under Verification'] } },
+          {
+            assignedGaushala: null,
+            status: { $in: ['Reported', 'Under Verification'] },
+            broadcastedGaushalas: {
+              $elemMatch: {
+                gaushala: gaushala._id,
+                status: 'PENDING'
+              }
+            }
+          }
+        ]
+      };
     } else if (status && status !== 'ALL') {
       queryFilter = {
         assignedGaushala: gaushala._id,

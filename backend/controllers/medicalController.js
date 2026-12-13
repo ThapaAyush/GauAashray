@@ -165,6 +165,22 @@ exports.getMedicalRequestsForGaushala = async (req, res) => {
           }
         }
       };
+    } else if (status === 'INCOMING') {
+      queryFilter = {
+        $or: [
+          { assignedGaushala: gaushala._id, status: { $in: ['New', 'Contacted'] } },
+          {
+            assignedGaushala: null,
+            status: { $in: ['New', 'Contacted'] },
+            broadcastedGaushalas: {
+              $elemMatch: {
+                gaushala: gaushala._id,
+                status: 'PENDING'
+              }
+            }
+          }
+        ]
+      };
     } else if (status && status !== 'ALL') {
       queryFilter = { assignedGaushala: gaushala._id, status };
     } else {
